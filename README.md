@@ -18,6 +18,11 @@
 | 한계 시험 (2,000 RPS까지 점진 증가) | 실패율 **2.44% → 0%**, p95 **7.45초 → 0.07초** |
 | 동시 예약 (정원 20석에 100명) | 3회 모두 정확히 20건, 초과·중복 예약 0건 |
 | DR 리허설 (팀 성과) | 장애부터 예약 재개까지 33분 20초 (전환 여부를 판단하는 대기 20분 포함) |
+| 피크 때 앱 노드 비용 | 시간당 **$1.18 → $0.77** (노드 10대 → 8대). 노드 사양을 조정하고 설계 기준을 1,200 RPS로 정한 결과 |
+
+![87분 최종 시험의 요청 수, WAS 응답 시간, 파드 수 그래프](images/load-test.png)
+
+요청이 몰린 초반에는 응답 시간이 잠시 올랐지만, WAS가 13개까지 늘어난 뒤 안정됐습니다. 이후 파드가 줄어도 응답 시간은 30ms 안팎을 유지했습니다.
 
 ## 구성
 
@@ -31,6 +36,8 @@
 |---|---|
 | **컨테이너** | WEB(Nginx)과 WAS(Spring Boot) 이미지를 만들고, WAS 이미지의 용량과 배포할 때 내려받는 양을 줄였습니다. |
 | **배포 구성** | Kustomize로 공통 설정과 AWS·GCP의 차이를 나눠 한 벌로 관리했습니다. EKS 초기 설치 스크립트와, PR마다 설정 파일을 검사하는 워크플로도 만들었습니다. |
+| **카나리 배포** | WAS 새 버전을 25% → 50% → 전체 순서로 늘리고, 단계마다 5xx 비율을 확인하도록 구성했습니다. |
+| **헬스체크** | 파드가 살아 있는지와 요청을 받을 준비가 됐는지를 나눠 확인하게 했습니다. DR 전환을 판단하는 주소(`/dr-health`)는 따로 두어 DB에 쓸 수 있는지까지 확인합니다. |
 | **예약 처리** | 정원 초과를 막는 `UPDATE`는 팀원이 만들었고, 저는 100명 동시 예약 시험으로 검증했습니다. 예약이 몰려 조회까지 느려지지 않도록 WAS마다 동시에 12건까지만 처리하게 했습니다. |
 | **세션과 시작 속도** | 세션을 Valkey로 옮겨 파드가 바뀌어도 로그인이 유지되게 했습니다. 새 WAS는 요청을 받기 전에 주요 화면과 로그인을 미리 실행해 둡니다. |
 | **자동 확장** | KEDA의 확장 기준과 속도, Karpenter 노드 종류를 부하 시험 결과에 맞춰 조정했습니다. DB에서 예약 오픈 시각을 읽어 15분 전에 파드를 미리 늘리는 작업도 만들었습니다. |
@@ -42,7 +49,21 @@
 > **함께 한 부분:** GKE와 IAM Terraform 모듈. 팀원이 만든 모듈에 앱 노드 격리 설정을 더하고 운영 환경에 연결했습니다.<br>
 > **팀원이 맡은 부분:** 네트워크와 VPN, RDS와 복제(DMS), CI/CD, 전체 모니터링과 알람, DR 전환 절차
 
-이 중 측정으로 원인을 찾아 고친 세 가지를 아래에 자세히 적었습니다.
+이 중 측정으로 원인을 찾아 고친 네 가지를 아래에 자세히 적었습니다.
+
+### 코드 위치
+
+코드는 팀 저장소에 있습니다. 팀원과 함께 고친 파일도 있습니다.
+
+| 내용 | 위치 |
+|---|---|
+| WAS·WEB 이미지 | app [`docker/was`](https://github.com/bespin-CORE/app/tree/main/docker/was) · [`docker/web`](https://github.com/bespin-CORE/app/tree/main/docker/web) |
+| 예약 동시 처리 제한, 시작 전 미리 실행 | app [`ReservationBulkhead.java`](https://github.com/bespin-CORE/app/blob/main/src/main/java/org/springframework/samples/petclinic/reservation/ReservationBulkhead.java) · [`StartupWarmup.java`](https://github.com/bespin-CORE/app/blob/main/src/main/java/org/springframework/samples/petclinic/system/StartupWarmup.java) |
+| 공통 설정과 AWS·GCP별 설정 | gitops [`base`](https://github.com/bespin-CORE/gitops/tree/main/base) · [`overlays`](https://github.com/bespin-CORE/gitops/tree/main/overlays) |
+| 카나리 배포 | gitops [`rollout-was.yaml`](https://github.com/bespin-CORE/gitops/blob/main/overlays/aws-prod/rollout-was.yaml) · [`analysistemplate-was.yaml`](https://github.com/bespin-CORE/gitops/blob/main/overlays/aws-prod/analysistemplate-was.yaml) |
+| 파드와 노드 확장 | gitops [`scaledobject-was.yaml`](https://github.com/bespin-CORE/gitops/blob/main/overlays/aws-prod/scaledobject-was.yaml) · [`cronjob-prewarm.yaml`](https://github.com/bespin-CORE/gitops/blob/main/overlays/aws-prod/cronjob-prewarm.yaml) · [`nodepool.yaml`](https://github.com/bespin-CORE/gitops/blob/main/platform/aws/karpenter/nodepool.yaml) |
+| PR 설정 검사 | gitops [`validate.yml`](https://github.com/bespin-CORE/gitops/blob/main/.github/workflows/validate.yml) |
+| S3 버킷과 수명 주기 | infra [`modules/aws/traffic`](https://github.com/bespin-CORE/infra/tree/main/modules/aws/traffic) |
 
 ## 트러블슈팅
 
@@ -79,6 +100,17 @@
 
 **배운 점:** 오류가 나타난 곳과 원인이 있는 곳은 다를 수 있습니다. 자원을 늘리기 전에 어디에서 막히는지부터 찾아야 합니다.
 
+### 4. 노드 한 대에 WAS 4개가 몰려 그 노드만 느려졌습니다
+
+| | |
+|---|---|
+| **문제** | 2,000 RPS로 급증시킨 시험에서 WAS 4개가 몰린 노드 한 대만 CPU가 100%에 닿았습니다. 이 노드에 있는 파드의 p95는 2.8초로, 다른 노드의 파드(0.06~0.07초)보다 크게 느렸습니다. |
+| **원인** | WAS의 CPU 요청량을 0.75코어로 낮추자 4코어 노드(`c6i.xlarge`)에 WAS가 4개까지 들어갔습니다. 쿠버네티스는 실제 사용량이 아니라 요청량을 보고 파드를 배치하는데, 피크 때는 파드 하나가 0.9~1코어를 썼습니다. |
+| **해결** | 2코어 노드(`c6i.large`)만 쓰게 해 노드 한 대에 WAS가 최대 2개만 들어가게 했습니다. 메모리 사용량이 최대 848MiB였던 기록을 근거로 WAS 메모리를 1,536MiB에서 1,280MiB로 줄여 2개가 들어갈 자리를 맞췄습니다. |
+| **결과** | 한 노드에 문제가 생겨도 영향받는 WAS가 **4개 → 2개**로 줄었습니다. 1,200 RPS 급증 시험에서 노드 CPU는 72~86%, p95는 0.047초였습니다. 2,000 RPS에서는 같은 구성도 일부 노드의 CPU가 다시 한계에 닿았고, 서버 오류는 없었습니다. |
+
+**배운 점:** 설정값 하나가 배치, 비용, 성능을 함께 바꿉니다. 숫자를 정할 때는 실측으로 근거를 확인해야 합니다.
+
 ## 기술 선택 이유
 
 | 선택 | 이유 | 감수한 점 |
@@ -86,6 +118,11 @@
 | Helm 대신 **Kustomize** (앱 배포) | 배포할 곳이 AWS와 GCP 두 곳뿐이라, 같은 YAML에 다른 값만 덧씌우는 쪽이 단순함 | 환경이 늘면 overlay도 그만큼 늘어남 |
 | CPU 기준 HPA 대신 **KEDA** (WEB 확장) | WEB은 CPU가 남아도 연결 수가 먼저 한계에 닿아, 요청 수를 기준으로 늘려야 했음 | 지표 저장소가 멈추면 확장도 멈춤 |
 | 분산 락 대신 **DB 조건부 UPDATE** | 관리할 구성 요소를 늘리지 않고 DB 한 문장으로 정원을 지킬 수 있음 | 인기 일정은 한 행에 줄을 서고, 누른 순서대로 예약되지는 않음 |
+
+## 다시 한다면
+
+- **프론트엔드와 백엔드를 먼저 나누겠습니다.** 지금은 WAS가 화면을 만드는 일부터 로그인, 예약까지 거의 모든 일을 맡아 CPU를 많이 씁니다. 화면을 따로 떼어 내면 WAS는 로그인과 예약에 집중하고, 양쪽을 필요한 만큼 따로 늘릴 수 있습니다.
+- **쌓인 로그를 대시보드로 만들겠습니다.** S3에 모은 로그는 팀이 Athena로 조회할 수 있게 했지만, 볼 때마다 쿼리를 실행해야 합니다. 오류가 몰린 시간과 느린 주소를 한 화면에서 바로 볼 수 있게 하고 싶습니다.
 
 <details>
 <summary>부하 시험 조건</summary>
