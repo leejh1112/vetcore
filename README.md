@@ -38,12 +38,12 @@
 | 영역 | 한 일 |
 |---|---|
 | **컨테이너** | WEB(Nginx)과 WAS(Spring Boot) 이미지를 만들고, WAS 이미지의 용량과 배포할 때 내려받는 양을 줄였습니다. |
-| **배포 구성** | Kustomize로 공통 설정과 AWS·GCP의 차이를 나눠 한 벌로 관리했습니다. EKS 초기 설치 스크립트와, PR마다 설정 파일을 검사하는 워크플로도 만들었습니다. |
+| **배포 구성** | Kustomize로 공통 설정과 AWS·GCP의 차이를 나눠 한 벌로 관리했습니다. EKS 초기 설치 스크립트도 만들었습니다. |
 | **카나리 배포** | WAS 새 버전을 25% → 50% → 전체 순서로 늘리고, 단계마다 5xx 비율을 확인하도록 구성했습니다. |
 | **헬스체크** | 파드가 살아 있는지와 요청을 받을 준비가 됐는지를 나눠 확인하게 했습니다. DR 전환을 판단하는 주소(`/dr-health`)는 따로 두어 DB에 쓸 수 있는지까지 확인합니다. |
 | **예약 처리** | 정원 초과를 막는 `UPDATE`는 팀원이 만들었고, 저는 100명 동시 예약 시험으로 검증했습니다. 예약이 몰려 조회까지 느려지지 않도록 WAS마다 동시에 12건까지만 처리하고, 넘친 요청은 최대 3초 동안 도착 순서대로 기다리게 했습니다. |
 | **세션과 시작 속도** | 세션을 Valkey로 옮겨 파드가 바뀌어도 로그인이 유지되게 했습니다. 새 WAS는 요청을 받기 전에 주요 화면과 로그인을 미리 실행해 둡니다. |
-| **자동 확장** | KEDA의 확장 기준과 속도, Karpenter 노드 종류를 부하 시험 결과에 맞춰 조정했습니다. DB에서 예약 오픈 시각을 읽어 15분 전에 파드를 미리 늘리는 작업도 만들었습니다. |
+| **자동 확장** | KEDA의 확장 기준과 속도, Karpenter 노드 종류를 부하 시험 결과에 맞춰 조정했습니다. DB에서 예약 오픈 시각을 읽어 15분 전에 파드를 미리 늘리는 작업도 만들었습니다. 이렇게 늘어난 파드를 Argo CD가 Git에 적힌 수로 되돌리지 않도록, 파드 수를 비교 대상에서 뺐습니다. |
 | **파드 배치와 종료** | Argo CD 같은 관리용 파드는 시스템 노드에, 앱 파드는 Karpenter가 띄우는 노드에 나눠 배치하고, 앱 파드는 여러 가용 영역에 분산했습니다. 배포 중 요청이 끊기지 않도록 파드의 종료 대기 시간과 로드밸런서의 연결 정리 시간을 맞췄습니다. |
 | **GCP** | 평소에는 앱 파드를 0개로 두는 GKE 배포 구성을 만들었습니다. DR 때 늘린 파드를 Argo CD가 다시 0개로 되돌리지 않도록 예외를 두었습니다. 외부 HTTPS 로드밸런서와 공지 버킷 Terraform 모듈은 팀원과 함께 만들었습니다. |
 | **AWS** | S3 버킷 3개와 수명 주기를 Terraform으로 만들고, CoreDNS 같은 시스템 파드가 노드 한 대에 몰리지 않게 나눴습니다. |
@@ -65,7 +65,6 @@
 | 공통 설정과 AWS·GCP별 설정 | gitops [`base`](https://github.com/bespin-CORE/gitops/tree/main/base) · [`overlays`](https://github.com/bespin-CORE/gitops/tree/main/overlays) |
 | 카나리 배포 | gitops [`rollout-was.yaml`](https://github.com/bespin-CORE/gitops/blob/main/overlays/aws-prod/rollout-was.yaml) · [`analysistemplate-was.yaml`](https://github.com/bespin-CORE/gitops/blob/main/overlays/aws-prod/analysistemplate-was.yaml) |
 | 파드와 노드 확장 | gitops [`scaledobject-was.yaml`](https://github.com/bespin-CORE/gitops/blob/main/overlays/aws-prod/scaledobject-was.yaml) · [`cronjob-prewarm.yaml`](https://github.com/bespin-CORE/gitops/blob/main/overlays/aws-prod/cronjob-prewarm.yaml) · [`nodepool.yaml`](https://github.com/bespin-CORE/gitops/blob/main/platform/aws/karpenter/nodepool.yaml) |
-| PR 설정 검사 | gitops [`validate.yml`](https://github.com/bespin-CORE/gitops/blob/main/.github/workflows/validate.yml) |
 | S3 버킷과 수명 주기 | infra [`modules/aws/traffic`](https://github.com/bespin-CORE/infra/tree/main/modules/aws/traffic) |
 
 ## 트러블슈팅
